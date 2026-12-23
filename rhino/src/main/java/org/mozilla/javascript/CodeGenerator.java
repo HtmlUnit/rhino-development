@@ -726,20 +726,30 @@ class CodeGenerator<T extends ScriptOrFn<T>> {
                             resolveForwardGoto(completeOptionalCallJump.putArgsAndDoCallLabel);
                         }
                     }
+                    int numberOfSpread = node.getIntProp(Node.NUMBER_OF_SPREAD, 0);
+                    boolean hasSpread = numberOfSpread > 0;
                     int argCount = 0;
-                    while ((child = child.getNext()) != null) {
-                        visitExpression(child, 0);
-                        ++argCount;
+                    if (hasSpread) {
+                        // The number of arguments is only known at runtime: SPREAD_ARGS sets it
+                        // for the call instruction that has to follow immediately
+                        visitSpreadArguments(child.getNext(), numberOfSpread);
+                        addIcode(Icode.SPREAD_ARGS);
+                        stackChange(-1);
+                    } else {
+                        while ((child = child.getNext()) != null) {
+                            visitExpression(child, 0);
+                            ++argCount;
+                        }
                     }
                     int callType = node.getIntProp(Node.SPECIALCALL_PROP, Node.NON_SPECIALCALL);
                     if (type != Token.REF_CALL && callType != Node.NON_SPECIALCALL) {
                         // embed line number and source filename
-                        addIndexOp(Icode.CALLSPECIAL, argCount);
+                        addCallOp(Icode.CALLSPECIAL, argCount, hasSpread);
                         addUint8(callType);
                         addUint8(type == Token.NEW ? 1 : 0);
                         addUint16(lineNumber & 0xFFFF);
                     } else if (node.getIntProp(Node.SUPER_PROPERTY_ACCESS, 0) == 1) {
-                        addIndexOp(Icode.CALL_ON_SUPER, argCount);
+                        addCallOp(Icode.CALL_ON_SUPER, argCount, hasSpread);
                     } else {
                         // Only use the tail call optimization if we're not in a try
                         // or we're not generating debug info (since the
@@ -750,7 +760,7 @@ class CodeGenerator<T extends ScriptOrFn<T>> {
                                 && !itsInTryFlag) {
                             type = Icode.TAIL_CALL;
                         }
-                        addIndexOp(type, argCount);
+                        addCallOp(type, argCount, hasSpread);
                     }
                     // adjust stack
                     if (type == Token.NEW) {
@@ -1702,6 +1712,38 @@ class CodeGenerator<T extends ScriptOrFn<T>> {
             addToken(Token.ARRAYLIT);
         } else {
             addIndexOp(Icode.SPARE_ARRAYLIT, skipIndexesId);
+        }
+    }
+
+    /** Collects the arguments of a call with spread arguments in a {@link NewLiteralStorage}. */
+    private void visitSpreadArguments(Node arg, int numberOfSpread) {
+        int count = 0;
+        for (Node n = arg; n != null; n = n.getNext()) {
+            count++;
+        }
+        addIndexOp(Icode.LITERAL_NEW_ARRAY, count - numberOfSpread);
+        addUint16(0); // no skip indexes
+        stackChange(1);
+
+        for (; arg != null; arg = arg.getNext()) {
+            if (arg.getType() == Token.DOTDOTDOT) {
+                visitExpression(arg.getFirstChild(), 0);
+                addIcode(Icode.SPREAD);
+                addUint16(0); // source position, only needed for skip indexes
+                stackChange(-1);
+            } else {
+                visitLiteralValue(arg);
+            }
+        }
+    }
+
+    private void addCallOp(int op, int argCount, boolean hasSpread) {
+        if (!hasSpread) {
+            addIndexOp(op, argCount);
+        } else if (Icode.validIcode(op)) {
+            addIcode(op);
+        } else {
+            addToken(op);
         }
     }
 

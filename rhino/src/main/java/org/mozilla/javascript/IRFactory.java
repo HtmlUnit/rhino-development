@@ -281,6 +281,9 @@ public final class IRFactory {
                     return transformGeneratorMethodDefinition((GeneratorMethodDefinition) node);
                 }
                 if (node instanceof Spread) {
+                    // Array literals, object literals and argument lists transform their spread
+                    // elements themselves, it is not allowed anywhere else
+                    parser.reportError("msg.syntax", node.getAbsolutePosition(), node.getLength());
                     return transformSpread((Spread) node);
                 }
                 throw new IllegalArgumentException("Can't transform: " + node);
@@ -440,7 +443,7 @@ public final class IRFactory {
             AstNode elem = elems.get(i);
             if (elem.getType() == Token.DOTDOTDOT) {
                 Spread spread = (Spread) elem;
-                Node transformedSpreadNode = transform(spread);
+                Node transformedSpreadNode = transformSpread(spread);
                 array.addChildToBack(transformedSpreadNode);
                 array.putIntProp(
                         Node.NUMBER_OF_SPREAD, array.getIntProp(Node.NUMBER_OF_SPREAD, 0) + 1);
@@ -744,11 +747,7 @@ public final class IRFactory {
             Node transformedTarget = transform(node.getTarget());
             Node call = createCallOrNew(Token.CALL, transformedTarget);
             call.setLineColumnNumber(node.getLineno(), node.getColumn());
-            List<AstNode> args = node.getArguments();
-            for (int i = 0; i < args.size(); i++) {
-                AstNode arg = args.get(i);
-                call.addChildToBack(transform(arg));
-            }
+            addArguments(call, node.getArguments());
             if (node.isOptionalCall()) {
                 call.putIntProp(Node.OPTIONAL_CHAINING, 1);
             }
@@ -758,6 +757,21 @@ public final class IRFactory {
             return call;
         } finally {
             astNodePos.pop();
+        }
+    }
+
+    private void addArguments(Node call, List<AstNode> args) {
+        int numberOfSpread = 0;
+        for (AstNode arg : args) {
+            if (arg instanceof Spread) {
+                call.addChildToBack(transformSpread((Spread) arg));
+                numberOfSpread++;
+            } else {
+                call.addChildToBack(transform(arg));
+            }
+        }
+        if (numberOfSpread > 0) {
+            call.putIntProp(Node.NUMBER_OF_SPREAD, numberOfSpread);
         }
     }
 
@@ -966,11 +980,7 @@ public final class IRFactory {
     private Node transformNewExpr(NewExpression node) {
         Node nx = createCallOrNew(Token.NEW, transform(node.getTarget()));
         nx.setLineColumnNumber(node.getLineno(), node.getColumn());
-        List<AstNode> args = node.getArguments();
-        for (int i = 0; i < args.size(); i++) {
-            AstNode arg = args.get(i);
-            nx.addChildToBack(transform(arg));
-        }
+        addArguments(nx, node.getArguments());
         if (node.getInitializer() != null) {
             nx.addChildToBack(transformObjectLiteral(node.getInitializer()));
         }
@@ -1000,7 +1010,8 @@ public final class IRFactory {
             for (AbstractObjectProperty abstractProp : elems) {
                 if (abstractProp instanceof SpreadObjectProperty) {
                     SpreadObjectProperty spreadObjectProperty = (SpreadObjectProperty) abstractProp;
-                    var transformedSpreadNode = transform(spreadObjectProperty.getSpreadNode());
+                    var transformedSpreadNode =
+                            transformSpread(spreadObjectProperty.getSpreadNode());
                     properties[i++] = transformedSpreadNode;
                     object.putIntProp(
                             Node.NUMBER_OF_SPREAD, object.getIntProp(Node.NUMBER_OF_SPREAD, 0) + 1);

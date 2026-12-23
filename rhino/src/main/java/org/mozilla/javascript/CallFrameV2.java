@@ -9,6 +9,7 @@ import org.mozilla.javascript.debug.DebuggableScript;
 import org.mozilla.javascript.interpreterv2.CompilerData;
 import org.mozilla.javascript.interpreterv2.GeneratorState;
 import org.mozilla.javascript.interpreterv2.operand.Operand;
+import org.mozilla.javascript.interpreterv2.operand.SpreadArgumentsOperand;
 
 public class CallFrameV2 extends ACallFrame<CallFrameV2, CompilerData<?>> implements Serializable {
 
@@ -334,6 +335,9 @@ public class CallFrameV2 extends ACallFrame<CallFrameV2, CompilerData<?>> implem
     public Object[] getArguments(Context cx, Operand[] arguments) {
         if (arguments.length == 0) {
             return ScriptRuntime.emptyArgs;
+        }
+        if (SpreadArgumentsOperand.isSpread(arguments)) {
+            return SpreadArgumentsOperand.instance.retrieveAll(this);
         }
         Object[] args = new Object[arguments.length];
         for (int i = arguments.length - 1; i >= 0; i--) {

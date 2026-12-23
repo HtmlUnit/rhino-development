@@ -68,7 +68,7 @@ public class Node implements Iterable<Node> {
             OBJECT_LITERAL_DESTRUCTURING = 29,
             OPTIONAL_CHAINING = 30,
             SUPER_PROPERTY_ACCESS = 31,
-            NUMBER_OF_SPREAD = 32,
+            NUMBER_OF_SPREAD = 32, // for array and object literals, CALL, NEW and REF_CALL
             OBJECT_REST_PROP = 33, // marks a CALL node as object rest operation
             CONST_IDS_PROP = 34, // boolean[] flagging which declarations or names are consts
             LAST_PROP = CONST_IDS_PROP,

@@ -182,6 +182,7 @@ import org.mozilla.javascript.interpreterv2.operand.NullOperand;
 import org.mozilla.javascript.interpreterv2.operand.Operand;
 import org.mozilla.javascript.interpreterv2.operand.PeekOperand;
 import org.mozilla.javascript.interpreterv2.operand.PopOperand;
+import org.mozilla.javascript.interpreterv2.operand.SpreadArgumentsOperand;
 import org.mozilla.javascript.interpreterv2.operand.StringOperand;
 import org.mozilla.javascript.interpreterv2.operand.SuperOperand;
 import org.mozilla.javascript.interpreterv2.operand.ThisOperand;
@@ -1552,34 +1553,32 @@ public class Compiler<T extends ScriptOrFn<T>> {
             }
             lookupResultOrFunction = PopOperand.instance;
         }
-        List<Operand> args = new ArrayList<>();
-        while ((child = child.getNext()) != null) {
-            args.add(getOperand(child, 0, false, lines));
+        Operand[] args;
+        int numberOfSpread = node.getIntProp(Node.NUMBER_OF_SPREAD, 0);
+        if (numberOfSpread > 0) {
+            updateLineNumbers(lines);
+            lines.clear();
+            visitSpreadArguments(child.getNext(), numberOfSpread);
+            args = SpreadArgumentsOperand.ARGUMENTS;
+        } else {
+            List<Operand> operands = new ArrayList<>();
+            while ((child = child.getNext()) != null) {
+                operands.add(getOperand(child, 0, false, lines));
+            }
+            args = operands.toArray(Operand.EMPTY_ARRAY);
         }
         int callType = node.getIntProp(Node.SPECIALCALL_PROP, Node.NON_SPECIALCALL);
         updateLineNumber(node);
         updateLineNumbers(lines);
         if (op != Token.REF_CALL && callType != Node.NON_SPECIALCALL) {
             if (op == Token.NEW) {
-                addInstruction(
-                        new SpecialCallNew(
-                                lookupResultOrFunction,
-                                args.toArray(Operand.EMPTY_ARRAY),
-                                callType));
+                addInstruction(new SpecialCallNew(lookupResultOrFunction, args, callType));
             } else {
                 addInstruction(
-                        new SpecialCall(
-                                lookupResultOrFunction,
-                                args.toArray(Operand.EMPTY_ARRAY),
-                                lineNumber,
-                                callType));
+                        new SpecialCall(lookupResultOrFunction, args, lineNumber, callType));
             }
         } else if (node.getIntProp(Node.SUPER_PROPERTY_ACCESS, 0) == 1) {
-            addInstruction(
-                    Call.create(
-                            lookupResultOrFunction,
-                            args.toArray(Operand.EMPTY_ARRAY),
-                            Call.Type.CallOnSuper));
+            addInstruction(Call.create(lookupResultOrFunction, args, Call.Type.CallOnSuper));
         } else {
             // Only use the tail call optimization if we're not in a try
             // or we're not generating debug info (since the
@@ -1595,17 +1594,35 @@ public class Compiler<T extends ScriptOrFn<T>> {
             }
 
             if (op == Token.NEW) {
-                addInstruction(
-                        New.create(lookupResultOrFunction, args.toArray(Operand.EMPTY_ARRAY)));
+                addInstruction(New.create(lookupResultOrFunction, args));
             } else {
-                addInstruction(
-                        Call.create(
-                                lookupResultOrFunction, args.toArray(Operand.EMPTY_ARRAY), type));
+                addInstruction(Call.create(lookupResultOrFunction, args, type));
             }
         }
 
         if (completeOptionalCallJump != null) {
             resolveForwardGoto(completeOptionalCallJump.afterLabel);
+        }
+    }
+
+    /**
+     * Collects the arguments of a call with spread arguments in a NewLiteralStorage on the stack,
+     * the same way as for an array literal.
+     */
+    private void visitSpreadArguments(Node arg, int numberOfSpread) {
+        int count = 0;
+        for (Node n = arg; n != null; n = n.getNext()) {
+            count++;
+        }
+        addInstruction(new NewArrayLiteralWithSpread(null, count - numberOfSpread));
+        for (; arg != null; arg = arg.getNext()) {
+            updateLineNumber(arg);
+            if (arg.getType() == Token.DOTDOTDOT) {
+                visitExpression(arg.getFirstChild(), 0);
+                addInstruction(new ArrayLitSpread(PopOperand.instance, 0));
+            } else {
+                addInstruction(new ArrayLitPush(getOperand(arg, 0)));
+            }
         }
     }
 

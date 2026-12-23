@@ -188,8 +188,11 @@ abstract class Icode {
             DUP_X1 = NUMERIC_INC_DEC - 1,
             DUP_X2 = DUP_X1 - 1,
 
+            // Use the collected values on top of the stack as arguments of the call that follows
+            SPREAD_ARGS = DUP_X2 - 1,
+
             // Last icode
-            MIN_ICODE = DUP_X2;
+            MIN_ICODE = SPREAD_ARGS;
 
     static String bytecodeName(int bytecode) {
         if (!validBytecode(bytecode)) {
@@ -391,6 +394,8 @@ abstract class Icode {
                 return "DELPROP_SUPER";
             case SPREAD:
                 return "SPREAD";
+            case SPREAD_ARGS:
+                return "SPREAD_ARGS";
             case OBJECT_REST:
                 return "OBJECT_REST";
             case DEF_CONST:

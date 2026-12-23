@@ -69,7 +69,8 @@ class OptTransformer extends NodeTransformer {
              *  else
              *      ScriptRuntime.Call(fn, tmp, b, c)
              */
-            if (possibleDirectCalls != null) {
+            // The number of spread arguments isn't known, so there is no direct call for them
+            if (possibleDirectCalls != null && node.getIntProp(Node.NUMBER_OF_SPREAD, 0) == 0) {
                 String targetName = null;
                 if (left.getType() == Token.NAME) {
                     targetName = left.getString();

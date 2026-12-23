@@ -444,6 +444,31 @@ class InterpreterBytecodeDumpTest {
     }
 
     @Test
+    void callWithSpreadIsPrinted() throws IOException {
+        assertEquals(
+                Utils.portableLines(
+                        "ICode dump, for null, length = 21",
+                        "MaxStack = 4",
+                        " [0] LINE : 1",
+                        " [3] REG_STR_C0 \"f\"",
+                        " [4] NAME_AND_THIS",
+                        " [5] REG_IND_C1",
+                        " [6] LITERAL_NEW_ARRAY 1 skipIdx=0",
+                        " [9] REG_STR_C1 \"x\"",
+                        " [10] NAME",
+                        " [11] LITERAL_SET",
+                        " [12] REG_STR_C2 \"y\"",
+                        " [13] NAME",
+                        " [14] SPREAD sourcePos=0",
+                        " [17] SPREAD_ARGS",
+                        " [18] CALL 1",
+                        " [19] POP_RESULT",
+                        " [20] RETURN_RESULT",
+                        ""),
+                getByteCodeFrom("f(x, ...y)"));
+    }
+
+    @Test
     void objectRestIsPrinted() throws IOException {
         assertEquals(
                 Utils.portableLines(

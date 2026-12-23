@@ -9,6 +9,7 @@ import org.mozilla.javascript.Context;
 import org.mozilla.javascript.ScriptRuntime;
 import org.mozilla.javascript.interpreterv2.InstructionFormatter;
 import org.mozilla.javascript.interpreterv2.operand.Operand;
+import org.mozilla.javascript.interpreterv2.operand.SpreadArgumentsOperand;
 
 /**
  * The common case is {@link Type#Call} with a small, fixed number of arguments. For those we use
@@ -35,7 +36,7 @@ public abstract class Call extends Instruction {
     }
 
     public static Call create(Operand lookupResult, Operand[] arguments, Type callType) {
-        if (callType == Type.Call) {
+        if (callType == Type.Call && !SpreadArgumentsOperand.isSpread(arguments)) {
             switch (arguments.length) {
                 case 0:
                     return new Call0(lookupResult);

@@ -2397,15 +2397,7 @@ class BodyCodegen {
             }
         }
 
-        // Create NewLiteralStorage for the array
-        cfw.addALoad(contextLocal);
-        cfw.addLoadConstant(count - numberOfSpread);
-        cfw.addLoadConstant(0); // createKeys = false for arrays
-        cfw.addInvoke(
-                ByteCode.INVOKESTATIC,
-                "org/mozilla/javascript/NewLiteralStorage",
-                "create",
-                "(Lorg/mozilla/javascript/Context;IZ)Lorg/mozilla/javascript/NewLiteralStorage;");
+        generateNewLiteralStorage(count - numberOfSpread);
 
         // Set skip indexes if present
         if (skipIndexes != null) {
@@ -2425,43 +2417,7 @@ class BodyCodegen {
                     "([I)V");
         }
 
-        // Process each element
-        int childIdx = 0;
-        while (child != null) {
-            if (child.getType() == Token.DOTDOTDOT) {
-                // Handle spread element: push the expression and call spread
-                cfw.add(ByteCode.DUP);
-                cfw.addALoad(contextLocal);
-                cfw.addALoad(variableObjectLocal);
-                generateExpression(child.getFirstChild(), node);
-                // Push source position (0 if no skip indexes)
-                if (skipIndexes != null) {
-                    cfw.addLoadConstant(sourcePositions[childIdx]);
-                } else {
-                    cfw.addLoadConstant(0);
-                }
-                cfw.addInvoke(
-                        ByteCode.INVOKEVIRTUAL,
-                        "org/mozilla/javascript/NewLiteralStorage",
-                        "spread",
-                        "(Lorg/mozilla/javascript/Context;"
-                                + "Lorg/mozilla/javascript/VarScope;"
-                                + "Ljava/lang/Object;"
-                                + "I"
-                                + ")V");
-            } else {
-                // Handle regular element: push the value
-                cfw.add(ByteCode.DUP);
-                generateExpression(child, node);
-                cfw.addInvoke(
-                        ByteCode.INVOKEVIRTUAL,
-                        "org/mozilla/javascript/NewLiteralStorage",
-                        "pushValue",
-                        "(Ljava/lang/Object;)V");
-            }
-            child = child.getNext();
-            childIdx++;
-        }
+        generateLiteralElements(node, child, sourcePositions);
 
         // Convert NewLiteralStorage to array
         int storageLocal = getNewWordLocal();
@@ -2495,6 +2451,72 @@ class BodyCodegen {
                         + "Lorg/mozilla/javascript/Context;"
                         + "Lorg/mozilla/javascript/VarScope;"
                         + ")Lorg/mozilla/javascript/Scriptable;");
+    }
+
+    /** Pushes a NewLiteralStorage for the elements of an array literal or for call arguments. */
+    private void generateNewLiteralStorage(int nonSpreadCount) {
+        cfw.addALoad(contextLocal);
+        cfw.addLoadConstant(nonSpreadCount);
+        cfw.addLoadConstant(0); // createKeys = false for arrays
+        cfw.addInvoke(
+                ByteCode.INVOKESTATIC,
+                "org/mozilla/javascript/NewLiteralStorage",
+                "create",
+                "(Lorg/mozilla/javascript/Context;IZ)Lorg/mozilla/javascript/NewLiteralStorage;");
+    }
+
+    /**
+     * Adds the values of all elements from child on to the NewLiteralStorage on top of the stack.
+     *
+     * @param sourcePositions the position of each element, null if there are no skip indexes
+     */
+    private void generateLiteralElements(Node node, Node child, int[] sourcePositions) {
+        for (int i = 0; child != null; child = child.getNext(), i++) {
+            boolean isSpread = child.getType() == Token.DOTDOTDOT;
+            Node value = isSpread ? child.getFirstChild() : child;
+
+            if (isGenerator) {
+                // The value could be the result of a yield, which loses the types of everything
+                // that is on the stack. So keep only the storage there and cast it afterwards.
+                generateExpression(value, node);
+                short valueLocal = getNewWordLocal();
+                cfw.addAStore(valueLocal);
+                cfw.add(ByteCode.CHECKCAST, "org/mozilla/javascript/NewLiteralStorage");
+                cfw.add(ByteCode.DUP);
+                if (isSpread) {
+                    cfw.addALoad(contextLocal);
+                    cfw.addALoad(variableObjectLocal);
+                }
+                cfw.addALoad(valueLocal);
+                releaseWordLocal(valueLocal);
+            } else {
+                cfw.add(ByteCode.DUP);
+                if (isSpread) {
+                    cfw.addALoad(contextLocal);
+                    cfw.addALoad(variableObjectLocal);
+                }
+                generateExpression(value, node);
+            }
+
+            if (isSpread) {
+                cfw.addLoadConstant(sourcePositions == null ? 0 : sourcePositions[i]);
+                cfw.addInvoke(
+                        ByteCode.INVOKEVIRTUAL,
+                        "org/mozilla/javascript/NewLiteralStorage",
+                        "spread",
+                        "(Lorg/mozilla/javascript/Context;"
+                                + "Lorg/mozilla/javascript/VarScope;"
+                                + "Ljava/lang/Object;"
+                                + "I"
+                                + ")V");
+            } else {
+                cfw.addInvoke(
+                        ByteCode.INVOKEVIRTUAL,
+                        "org/mozilla/javascript/NewLiteralStorage",
+                        "pushValue",
+                        "(Ljava/lang/Object;)V");
+            }
+        }
     }
 
     /** load two arrays with property ids and values */
@@ -3124,6 +3146,19 @@ class BodyCodegen {
 
     private void generateCallArgArray(Node node, Node argChild, boolean directCall) {
         int argCount = countArguments(argChild);
+        int numberOfSpread = node.getIntProp(Node.NUMBER_OF_SPREAD, 0);
+        if (numberOfSpread > 0) {
+            // The number of arguments is only known at runtime, a direct call needs it here
+            if (directCall) Kit.codeBug();
+            generateNewLiteralStorage(argCount - numberOfSpread);
+            generateLiteralElements(node, argChild, null);
+            cfw.addInvoke(
+                    ByteCode.INVOKEVIRTUAL,
+                    "org/mozilla/javascript/NewLiteralStorage",
+                    "getValues",
+                    "()[Ljava/lang/Object;");
+            return;
+        }
         // load array object to set arguments
         if (argCount == 1 && itsOneArgArray >= 0) {
             cfw.addALoad(itsOneArgArray);

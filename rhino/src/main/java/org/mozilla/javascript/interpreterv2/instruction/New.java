@@ -12,6 +12,7 @@ import org.mozilla.javascript.Scriptable;
 import org.mozilla.javascript.interpreterv2.CompilerData;
 import org.mozilla.javascript.interpreterv2.InstructionFormatter;
 import org.mozilla.javascript.interpreterv2.operand.Operand;
+import org.mozilla.javascript.interpreterv2.operand.SpreadArgumentsOperand;
 
 /**
  * {@code new}-expression instruction.
@@ -29,6 +30,9 @@ public abstract class New extends Instruction {
     }
 
     public static New create(Operand fun, Operand[] arguments) {
+        if (SpreadArgumentsOperand.isSpread(arguments)) {
+            return new NewN(fun, arguments);
+        }
         switch (arguments.length) {
             case 0:
                 return new New0(fun);

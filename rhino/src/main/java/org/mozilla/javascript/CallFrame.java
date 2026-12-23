@@ -174,7 +174,15 @@ final class CallFrame extends ACallFrame<CallFrame, InterpreterData<?>> implemen
                 vals = new Object[argCount - offset];
 
                 argShift = argShift + offset;
-                for (int valsIdx = 0; valsIdx != vals.length; ++argShift, ++valsIdx) {
+                int valsIdx = 0;
+                if (boundArgs != null) {
+                    // The bound arguments come first, the array args only has the ones after them
+                    for (int i = offset; i < boundArgs.length; i++) {
+                        vals[valsIdx++] = boundArgs[i];
+                    }
+                    argShift -= Math.min(offset, boundArgs.length);
+                }
+                for (; valsIdx != vals.length; ++argShift, ++valsIdx) {
                     Object val = args[argShift];
                     if (val == UniqueTag.DOUBLE_MARK) {
                         val = ScriptRuntime.wrapNumber(argsDbl[argShift]);

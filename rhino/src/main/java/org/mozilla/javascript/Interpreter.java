@@ -583,6 +583,9 @@ public final class Interpreter extends AInterpreter<CallFrame, InterpreterData<?
 
     private static class InterpreterState {
         int indexReg;
+        // All the arguments of the next call if it has spread arguments, otherwise null. If this is
+        // set there are no arguments on the stack.
+        Object[] spreadArgs;
         BigInteger bigIntReg;
         String stringReg;
         final boolean instructionCounting;
@@ -592,6 +595,12 @@ public final class Interpreter extends AInterpreter<CallFrame, InterpreterData<?
         InterpreterState(int indexReg, boolean instructionCounting) {
             this.indexReg = indexReg;
             this.instructionCounting = instructionCounting;
+        }
+
+        Object[] takeSpreadArgs() {
+            Object[] args = spreadArgs;
+            spreadArgs = null;
+            return args;
         }
     }
 
@@ -671,6 +680,7 @@ public final class Interpreter extends AInterpreter<CallFrame, InterpreterData<?
         instructionObjs[base + Icode.DUP2] = new DoDup2();
         instructionObjs[base + Icode.DUP_X1] = new DoDupX1();
         instructionObjs[base + Icode.DUP_X2] = new DoDupX2();
+        instructionObjs[base + Icode.SPREAD_ARGS] = new DoSpreadArgs();
         instructionObjs[base + Icode.SWAP] = new DoSwap();
         instructionObjs[base + Token.RETURN] = new DoReturn();
         instructionObjs[base + Token.RETURN_RESULT] = new DoReturnResult();
@@ -2628,25 +2638,25 @@ public final class Interpreter extends AInterpreter<CallFrame, InterpreterData<?
             int sourceLine = getIndex(iCode, frame.pc + 2);
 
             // indexReg: number of arguments
+            Object[] outArgs = state.takeSpreadArgs();
+            if (outArgs == null) {
+                frame.stackTop -= state.indexReg;
+                outArgs = getArgsArray(stack, sDbl, frame.stackTop + 1, state.indexReg);
+            }
             if (isNew) {
                 // stack change: function arg0 .. argN -> newResult
-                frame.stackTop -= state.indexReg;
-
                 Object function = stack[frame.stackTop];
                 if (function == DOUBLE_MARK)
                     function = ScriptRuntime.wrapNumber(sDbl[frame.stackTop]);
-                Object[] outArgs = getArgsArray(stack, sDbl, frame.stackTop + 1, state.indexReg);
                 stack[frame.stackTop] =
                         ScriptRuntime.newSpecial(cx, function, outArgs, frame.scope, callType);
             } else {
                 // stack change: function thisObj arg0 .. argN -> result
-                frame.stackTop -= state.indexReg;
 
                 // Call code generation ensure that stack here
                 // is ... Callable Scriptable
                 ScriptRuntime.LookupResult result =
                         (ScriptRuntime.LookupResult) stack[frame.stackTop];
-                Object[] outArgs = getArgsArray(stack, sDbl, frame.stackTop + 1, state.indexReg);
                 Callable function = result.getCallable();
                 stack[frame.stackTop] =
                         ScriptRuntime.callSpecial(
@@ -2681,7 +2691,7 @@ public final class Interpreter extends AInterpreter<CallFrame, InterpreterData<?
 
             Object[] stack = frame.stack;
             double[] sDbl = frame.doubleStack;
-            Object[] boundArgs = null;
+            Object[] boundArgs = state.takeSpreadArgs();
             int blen = 0;
 
             if (state.instructionCounting) {
@@ -2689,7 +2699,11 @@ public final class Interpreter extends AInterpreter<CallFrame, InterpreterData<?
             }
             // stack change: lookup_result arg0 .. argN -> result
             // indexReg: number of arguments
-            frame.stackTop -= state.indexReg;
+            if (boundArgs == null) {
+                frame.stackTop -= state.indexReg;
+            } else {
+                blen = boundArgs.length;
+            }
             ScriptRuntime.LookupResult result = (ScriptRuntime.LookupResult) stack[frame.stackTop];
             // Check if the lookup result is a function and throw if it's not
             // must not be done sooner according to the spec
@@ -2706,7 +2720,9 @@ public final class Interpreter extends AInterpreter<CallFrame, InterpreterData<?
             }
 
             if (op == Token.REF_CALL) {
-                Object[] outArgs = getArgsArray(stack, sDbl, frame.stackTop + 1, state.indexReg);
+                Object[] outArgs =
+                        getArgsArray(
+                                stack, sDbl, boundArgs, blen, frame.stackTop + 1, state.indexReg);
                 stack[frame.stackTop] =
                         ScriptRuntime.callRef(
                                 fun, funThisObj,
@@ -2893,6 +2909,8 @@ public final class Interpreter extends AInterpreter<CallFrame, InterpreterData<?
                 // of continuation call
                 if (state.indexReg == 0) {
                     cjump.result = undefined;
+                } else if (blen > 0) {
+                    cjump.result = boundArgs[0];
                 } else {
                     cjump.result = stack[frame.stackTop + 1];
                     cjump.resultDbl = sDbl[frame.stackTop + 1];
@@ -2943,7 +2961,10 @@ public final class Interpreter extends AInterpreter<CallFrame, InterpreterData<?
             }
             // stack change: function arg0 .. argN -> newResult
             // state.indexReg: number of arguments
-            frame.stackTop -= state.indexReg;
+            Object[] spreadArgs = state.takeSpreadArgs();
+            if (spreadArgs == null) {
+                frame.stackTop -= state.indexReg;
+            }
 
             Object lhs = frame.stack[frame.stackTop];
             if (lhs instanceof JSFunction
@@ -2971,7 +2992,7 @@ public final class Interpreter extends AInterpreter<CallFrame, InterpreterData<?
                                     newInstance,
                                     frame.stack,
                                     frame.doubleStack,
-                                    null,
+                                    spreadArgs,
                                     frame.stackTop + 1,
                                     state.indexReg,
                                     f,
@@ -3000,9 +3021,12 @@ public final class Interpreter extends AInterpreter<CallFrame, InterpreterData<?
             }
             Constructable ctor = (Constructable) lhs;
 
-            Object[] outArgs =
-                    getArgsArray(
-                            frame.stack, frame.doubleStack, frame.stackTop + 1, state.indexReg);
+            Object[] outArgs = spreadArgs;
+            if (outArgs == null) {
+                outArgs =
+                        getArgsArray(
+                                frame.stack, frame.doubleStack, frame.stackTop + 1, state.indexReg);
+            }
             frame.stack[frame.stackTop] = ctor.construct(cx, frame.scope, outArgs);
             return null;
         }
@@ -3903,11 +3927,25 @@ public final class Interpreter extends AInterpreter<CallFrame, InterpreterData<?
         }
     }
 
+    private static class DoSpreadArgs extends InstructionClass {
+        @Override
+        NewState execute(Context cx, CallFrame frame, InterpreterState state, int op) {
+            // stack: [..., NewLiteralStorage]
+            NewLiteralStorage store = (NewLiteralStorage) frame.stack[frame.stackTop];
+            frame.stack[frame.stackTop--] = null;
+            state.spreadArgs = store.getValues();
+            state.indexReg = state.spreadArgs.length;
+            return null;
+        }
+    }
+
     private static class DoSpread extends InstructionClass {
         @Override
         NewState execute(Context cx, CallFrame frame, InterpreterState state, int op) {
             // stack: [..., NewLiteralStorage, sourceObj]
             Object source = frame.stack[frame.stackTop];
+            if (source == DOUBLE_MARK)
+                source = ScriptRuntime.wrapNumber(frame.doubleStack[frame.stackTop]);
             --frame.stackTop;
             NewLiteralStorage store = (NewLiteralStorage) frame.stack[frame.stackTop];
 
